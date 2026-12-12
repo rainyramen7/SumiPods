@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sumipods.app.ble.AppPreferences
+import com.sumipods.app.ble.AutoPopupMode
 import com.sumipods.app.ble.ProximityLevel
 import com.sumipods.app.ui.theme.SumiColors
 import com.sumipods.app.ui.theme.ZenMaruFontFamily
@@ -38,7 +39,7 @@ fun SettingsBottomSheet(
     preferences: AppPreferences,
     hasOverlayPermission: Boolean,
     onDismiss: () -> Unit,
-    onToggleAutoPopup: (Boolean) -> Unit,
+    onSelectAutoPopupMode: (AutoPopupMode) -> Unit,
     onToggleBackgroundMonitor: (Boolean) -> Unit,
     onToggleJapaneseLabels: (Boolean) -> Unit,
     onSelectProximity: (ProximityLevel) -> Unit,
@@ -79,16 +80,58 @@ fun SettingsBottomSheet(
             Spacer(modifier = Modifier.height(16.dp))
             HorizontalDivider(color = SumiColors.Hairline, thickness = 1.dp)
 
-            SettingSwitchRow(
-                title = "Auto-Popup on Connect & Open",
-                subtitle = if (hasOverlayPermission) {
-                    "Slides up only when your paired AirPods connect or open"
-                } else {
-                    "Grant 'Display over other apps' for instant background popup"
-                },
-                checked = preferences.autoPopupEnabled,
-                onCheckedChange = onToggleAutoPopup
-            )
+            // Auto-Popup mode selector (Off / Connect Only / Connect & Open)
+            Column(modifier = Modifier.padding(vertical = 14.dp)) {
+                Text(
+                    text = "Floating Battery Popup",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = SumiColors.SumiDeep
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = if (preferences.autoPopupEnabled && !hasOverlayPermission) {
+                        "Grant 'Display over other apps' for instant background popup"
+                    } else {
+                        preferences.autoPopupMode.subtitleEn
+                    },
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = SumiColors.SumiMuted
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AutoPopupMode.entries.forEach { mode ->
+                        val selected = mode == preferences.autoPopupMode
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (selected) SumiColors.SumiDeep else SumiColors.WashiPaper)
+                                .border(
+                                    1.dp,
+                                    if (selected) SumiColors.SumiDeep else SumiColors.HairlineStrong,
+                                    RoundedCornerShape(6.dp)
+                                )
+                                .clickable { onSelectAutoPopupMode(mode) }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = if (preferences.showJapaneseLabels) mode.labelJp else mode.labelEn,
+                                fontFamily = ZenMaruFontFamily,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                color = if (selected) SumiColors.WashiPaper else SumiColors.SumiMuted
+                            )
+                        }
+                    }
+                }
+            }
 
             if (preferences.autoPopupEnabled && !hasOverlayPermission) {
                 Row(

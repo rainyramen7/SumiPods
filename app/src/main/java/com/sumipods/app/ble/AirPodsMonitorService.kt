@@ -187,14 +187,28 @@ class AirPodsMonitorService : Service() {
                 }
         }
 
-        // Collector 3: Case-open / connect popup events
+        // Collector 3: Case-open / connect popup events (suppressed when OFF, foreground, or screen off)
         serviceScope.launch {
             repository.popupEvents.collect { popupState ->
                 if (!repository.preferences.value.autoPopupEnabled) return@collect
                 if (repository.isAppInForeground) return@collect
                 if (!repository.isPairedAirPodsConnected) return@collect
+                val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                if (powerManager?.isInteractive == false) return@collect
                 showCaseOpenPopup(popupState)
             }
+        }
+
+        // Collector 4: Dismiss active overlay immediately if user turns Auto-Popup OFF
+        serviceScope.launch {
+            repository.preferences
+                .map { it.autoPopupEnabled }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    if (!enabled) {
+                        overlayController.dismiss()
+                    }
+                }
         }
     }
 

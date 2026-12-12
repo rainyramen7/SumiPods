@@ -67,6 +67,28 @@ enum class DemoPreset(
     LOW("Low", "残量低下")
 }
 
+enum class AutoPopupMode(
+    val labelEn: String,
+    val labelJp: String,
+    val subtitleEn: String
+) {
+    OFF(
+        labelEn = "Off",
+        labelJp = "オフ",
+        subtitleEn = "Disabled — view battery in the notification or app"
+    ),
+    ON_CONNECT_ONLY(
+        labelEn = "Connect Only",
+        labelJp = "接続時のみ",
+        subtitleEn = "Shows once when your paired AirPods first connect"
+    ),
+    CONNECT_AND_OPEN(
+        labelEn = "Connect & Open",
+        labelJp = "接続・開放",
+        subtitleEn = "Shows on connect and whenever you open the case"
+    )
+}
+
 enum class ScanPowerMode {
     LOW_POWER,
     BALANCED
@@ -215,10 +237,13 @@ data class AirPodsState(
 
 @Immutable
 data class AppPreferences(
-    val autoPopupEnabled: Boolean = true,
+    val autoPopupMode: AutoPopupMode = AutoPopupMode.ON_CONNECT_ONLY,
     val showJapaneseLabels: Boolean = true,
     val backgroundMonitoringEnabled: Boolean = true,
     val proximityLevel: ProximityLevel = ProximityLevel.MEDIUM,
     val demoModeEnabled: Boolean = false,
     val demoPreset: DemoPreset = DemoPreset.IN_USE
-)
+) {
+    val autoPopupEnabled: Boolean
+        get() = autoPopupMode != AutoPopupMode.OFF
+}

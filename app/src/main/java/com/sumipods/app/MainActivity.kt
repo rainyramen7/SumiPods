@@ -74,7 +74,7 @@ class MainActivity : ComponentActivity() {
                         preferences = preferences,
                         hasOverlayPermission = hasOverlayPermission,
                         onDismiss = { showSettings = false },
-                        onToggleAutoPopup = repository::setAutoPopupEnabled,
+                        onSelectAutoPopupMode = repository::setAutoPopupMode,
                         onToggleBackgroundMonitor = { enabled ->
                             repository.setBackgroundMonitoringEnabled(enabled)
                             if (enabled && hasBluetoothPermission && repository.isPairedAirPodsConnected) {

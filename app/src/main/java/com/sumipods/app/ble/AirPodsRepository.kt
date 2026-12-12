@@ -15,24 +15,30 @@ import kotlin.math.abs
 /**
  * Pure policy engine enforcing Option 1 (Connected AirPods Only):
  * - Completely ignores all BLE packets unless the user's paired AirPods are actively connected.
- * - Triggers an auto-popup on the first valid BLE battery packet after connection, or on a
- *   subsequent case-lid open event while connected (with anti-spam cooldown).
+ * - Supports three auto-popup modes:
+ *   - `OFF`: never shows the floating overlay popup.
+ *   - `ON_CONNECT_ONLY` (default): shows strictly once when AirPods first connect (within a short
+ *     initial connect window so delayed pocket packets never trigger random mid-session popups).
+ *   - `CONNECT_AND_OPEN`: shows on initial connect and on subsequent case-lid open events.
  */
 class ConnectedAirPodsPolicy(
     private val lidOpenDetector: LidOpenDetector = LidOpenDetector(),
-    private val connectPopupCooldownMillis: Long = 10_000L
+    private val connectPopupCooldownMillis: Long = 10_000L,
+    private val connectPopupWindowMillis: Long = 20_000L
 ) {
     @Volatile
     var isPairedConnected: Boolean = false
         private set
     private var pendingConnectPopup: Boolean = false
+    private var connectedAtMillis: Long = 0L
     private var lastPopupEmittedMillis: Long = 0L
 
-    fun onConnected(isAppInForeground: Boolean) {
+    fun onConnected(isAppInForeground: Boolean, nowMillis: Long = 0L) {
         val wasConnected = isPairedConnected
         isPairedConnected = true
         if (!wasConnected) {
             lidOpenDetector.reset()
+            connectedAtMillis = nowMillis
             pendingConnectPopup = !isAppInForeground
         }
     }
@@ -40,13 +46,14 @@ class ConnectedAirPodsPolicy(
     fun onDisconnected() {
         isPairedConnected = false
         pendingConnectPopup = false
+        connectedAtMillis = 0L
         lidOpenDetector.reset()
     }
 
     fun evaluatePacket(
         packet: AirPodsState,
         rssiThreshold: Int,
-        autoPopupEnabled: Boolean,
+        autoPopupMode: AutoPopupMode,
         isAppInForeground: Boolean,
         nowMillis: Long = packet.lastUpdatedMillis
     ): PacketDecision {
@@ -57,19 +64,37 @@ class ConnectedAirPodsPolicy(
             return PacketDecision(acceptPacket = false, triggerPopup = false)
         }
 
-        val lidEvent = lidOpenDetector.onPacket(packet, rssiThreshold, nowMillis)
+        // Expire any stale connect popup that never fired within the initial connection window
+        if (pendingConnectPopup &&
+            connectedAtMillis > 0L &&
+            (nowMillis - connectedAtMillis) > connectPopupWindowMillis
+        ) {
+            pendingConnectPopup = false
+        }
+
+        val lidEvent = if (autoPopupMode == AutoPopupMode.CONNECT_AND_OPEN) {
+            lidOpenDetector.onPacket(packet, rssiThreshold, nowMillis)
+        } else {
+            false
+        }
+
         val withinCooldown = lastPopupEmittedMillis > 0L &&
             (nowMillis - lastPopupEmittedMillis) < connectPopupCooldownMillis
 
+        val triggerCondition = when (autoPopupMode) {
+            AutoPopupMode.OFF -> false
+            AutoPopupMode.ON_CONNECT_ONLY -> pendingConnectPopup
+            AutoPopupMode.CONNECT_AND_OPEN -> pendingConnectPopup || lidEvent
+        }
+
         val shouldPopup = !isAppInForeground &&
-            autoPopupEnabled &&
             !withinCooldown &&
-            (pendingConnectPopup || lidEvent)
+            triggerCondition
 
         if (shouldPopup) {
             pendingConnectPopup = false
             lastPopupEmittedMillis = nowMillis
-        } else if (isAppInForeground) {
+        } else if (isAppInForeground || autoPopupMode == AutoPopupMode.OFF) {
             pendingConnectPopup = false
         }
 
@@ -123,7 +148,7 @@ class AirPodsRepository(
     private val prefs: SharedPreferences =
         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    private val policy = ConnectedAirPodsPolicy()
+    private val policy = ConnectedAirPodsPolicy(connectPopupCooldownMillis = 30_000L)
 
     private val _preferences = MutableStateFlow(loadPreferences())
     val preferences: StateFlow<AppPreferences> = _preferences.asStateFlow()
@@ -166,7 +191,10 @@ class AirPodsRepository(
     fun onPairedAirPodsConnected(deviceName: String?, address: String?) {
         connectedName = deviceName
         connectedAddress = address
-        policy.onConnected(isAppInForeground = isAppInForeground)
+        policy.onConnected(
+            isAppInForeground = isAppInForeground,
+            nowMillis = elapsedClockMs()
+        )
 
         if (!_preferences.value.demoModeEnabled) {
             _state.update { current ->
@@ -216,7 +244,7 @@ class AirPodsRepository(
         val decision = policy.evaluatePacket(
             packet = packet,
             rssiThreshold = currentPrefs.proximityLevel.rssiThreshold,
-            autoPopupEnabled = currentPrefs.autoPopupEnabled,
+            autoPopupMode = currentPrefs.autoPopupMode,
             isAppInForeground = isAppInForeground,
             nowMillis = nowElapsed
         )
@@ -312,8 +340,8 @@ class AirPodsRepository(
         }
     }
 
-    fun setAutoPopupEnabled(enabled: Boolean) {
-        updatePrefs { it.copy(autoPopupEnabled = enabled) }
+    fun setAutoPopupMode(mode: AutoPopupMode) {
+        updatePrefs { it.copy(autoPopupMode = mode) }
     }
 
     fun setShowJapaneseLabels(enabled: Boolean) {
@@ -370,6 +398,7 @@ class AirPodsRepository(
         if (updated == current) return
         _preferences.value = updated
         prefs.edit()
+            .putString(KEY_AUTO_POPUP_MODE, updated.autoPopupMode.name)
             .putBoolean(KEY_AUTO_POPUP, updated.autoPopupEnabled)
             .putBoolean(KEY_SHOW_JP, updated.showJapaneseLabels)
             .putBoolean(KEY_BG_MONITOR, updated.backgroundMonitoringEnabled)
@@ -380,6 +409,13 @@ class AirPodsRepository(
     }
 
     private fun loadPreferences(): AppPreferences {
+        val autoPopupMode = prefs.getString(KEY_AUTO_POPUP_MODE, null)
+            ?.let { runCatching { AutoPopupMode.valueOf(it) }.getOrNull() }
+            ?: if (prefs.getBoolean(KEY_AUTO_POPUP, true)) {
+                AutoPopupMode.ON_CONNECT_ONLY
+            } else {
+                AutoPopupMode.OFF
+            }
         val proximity = prefs.getString(KEY_PROXIMITY, ProximityLevel.MEDIUM.name)
             ?.let { runCatching { ProximityLevel.valueOf(it) }.getOrNull() }
             ?: ProximityLevel.MEDIUM
@@ -387,7 +423,7 @@ class AirPodsRepository(
             ?.let { runCatching { DemoPreset.valueOf(it) }.getOrNull() }
             ?: DemoPreset.IN_USE
         return AppPreferences(
-            autoPopupEnabled = prefs.getBoolean(KEY_AUTO_POPUP, true),
+            autoPopupMode = autoPopupMode,
             showJapaneseLabels = prefs.getBoolean(KEY_SHOW_JP, true),
             backgroundMonitoringEnabled = prefs.getBoolean(KEY_BG_MONITOR, true),
             proximityLevel = proximity,
@@ -399,6 +435,7 @@ class AirPodsRepository(
     companion object {
         private const val PREFS_NAME = "sumipods_prefs"
         private const val KEY_AUTO_POPUP = "auto_popup"
+        private const val KEY_AUTO_POPUP_MODE = "auto_popup_mode"
         private const val KEY_SHOW_JP = "show_jp"
         private const val KEY_BG_MONITOR = "bg_monitor"
         private const val KEY_PROXIMITY = "proximity"
