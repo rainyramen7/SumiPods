@@ -1,3 +1,4 @@
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -5,6 +6,19 @@ plugins {
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
+
+val localProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) {
+        file.inputStream().use(::load)
+    }
+}
+
+fun signingProp(name: String): String? =
+    System.getenv(name) ?: localProps.getProperty(name)
+
+val releaseKeystorePath = signingProp("SUMIPODS_KEYSTORE_PATH")
+val releaseKeystoreFile = releaseKeystorePath?.let(::file)?.takeIf { it.exists() }
 
 android {
     namespace = "com.sumipods.app"
@@ -24,10 +38,27 @@ android {
         localeFilters += listOf("en", "ja")
     }
 
+    signingConfigs {
+        if (releaseKeystoreFile != null) {
+            create("release") {
+                storeFile = releaseKeystoreFile
+                storePassword = signingProp("SUMIPODS_KEYSTORE_PASSWORD")
+                keyAlias = signingProp("SUMIPODS_KEY_ALIAS")
+                keyPassword = signingProp("SUMIPODS_KEY_PASSWORD")
+                enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            if (releaseKeystoreFile != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
